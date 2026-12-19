@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>APS Alerts</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="APS">
+<meta name="theme-color" content="#111827">
+<style>
+  :root{--bg:#111827;--panel:#1f2937;--ink:#f3f4f6;--muted:#9ca3af;--blue:#3b82f6;--green:#4ade80;--orange:#f97316}
+  *{box-sizing:border-box}
+  body{margin:0;font:17px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);
+       padding:max(24px,env(safe-area-inset-top)) 20px 32px}
+  h1{font-size:26px;margin:0 0 4px} .muted{color:var(--muted)}
+  .card{background:var(--panel);border-radius:14px;padding:18px;margin:16px 0}
+  ol{padding-left:22px;margin:8px 0} li{margin:6px 0}
+  button{width:100%;border:0;border-radius:999px;background:var(--blue);color:#fff;font:600 18px system-ui;padding:14px;margin-top:12px}
+  button:disabled{opacity:.5}
+  .ok{color:var(--green);font-weight:700} .warn{color:var(--orange)}
+  input{width:100%;padding:12px;border-radius:10px;border:1px solid #374151;background:#0b1220;color:var(--ink);font-size:17px}
+</style>
+</head>
+<body>
+<h1>APS Alerts</h1>
+<div class="muted">Print alerts from your APS computer.</div>
+<div id="view"></div>
+<script>
+// Link details come after '#', so they never leave this phone except to the APS computer itself.
+const KEY='aps-link';
+// A parent-approval alert: go on to the review page on the APS computer (home Wi-Fi only in this version).
+const go=new URLSearchParams(location.hash.slice(1)).get('go');
+if(go&&/^http:\/\/[0-9.]+:478[2-3][0-9]\/review\?/.test(go)){
+  setTimeout(()=>{document.body.insertAdjacentHTML('beforeend','<div class="card warn">Can\'t reach the APS computer? The review only opens on the same Wi-Fi. A grown-up can also approve with the PIN on the computer.</div>')},4000);
+  location.href=go;
+}
+const here=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+if(here.k&&here.h&&here.c)localStorage.setItem(KEY,JSON.stringify(here));
+const link=JSON.parse(localStorage.getItem(KEY)||'null')||(here.k?here:null);
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+const homeScreen=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+const view=document.getElementById('view');
+const show=html=>view.innerHTML=html;
+
+function b64(s){s=s.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);
+  return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
+
+async function turnOn(){
+  const button=document.getElementById('on');button.disabled=true;button.textContent='Turning on…';
+  try{
+    if(await Notification.requestPermission()!=='granted')
+      throw new Error(ios?'Alerts are blocked. Open iPhone Settings → Notifications → APS and turn on Allow Notifications.'
+                         :'Alerts are blocked. Tap the lock next to the address, then allow Notifications.');
+    const reg=await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(sub)await sub.unsubscribe();
+    sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64(link.k)});
+    const name=(document.getElementById('name').value||'Phone').slice(0,40);
+    // Hand the subscription to the APS computer on the home Wi-Fi (a page there finishes the link).
+    location.href=link.h+'/pair?'+new URLSearchParams({c:link.c,n:name})+'#'+encodeURIComponent(JSON.stringify(sub));
+  }catch(e){button.disabled=false;button.textContent='Turn on alerts';
+    document.getElementById('err').textContent=e.message||String(e);}
+}
+
+if(!link){
+  show(`<div class="card">On your APS computer, open <b>Setup → Phone alerts → Link a phone</b>, then scan the code with this phone's camera.</div>`);
+}else if(ios&&!homeScreen){
+  show(`<div class="card"><b>First, add APS to your Home Screen</b><ol>
+    <li>Tap the <b>Share</b> button (square with an arrow).</li>
+    <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+    <li>Open <b>APS</b> from your Home Screen.</li></ol>
+    <div class="muted">iPhones only send alerts to apps on the Home Screen.</div></div>`);
+}else if(!('serviceWorker' in navigator)||!('PushManager' in window)){
+  show(`<div class="card warn">This browser can't receive alerts. On iPhone use Safari (iOS 16.4 or newer); on Android use Chrome.</div>`);
+}else{
+  show(`<div class="card"><b>Turn on alerts</b>
+    <p class="muted">Your phone must be on the same Wi-Fi as the APS computer for this one step.</p>
+    <label class="muted" for="name">Name this phone</label>
+    <input id="name" value="${ios?'iPhone':'Phone'}" maxlength="40">
+    <button id="on">Turn on alerts</button><p id="err" class="warn"></p></div>
+    ${ios?'':'<div class="card muted">Android: alerts come even when this tab is closed, as long as Chrome is allowed to send notifications and is not battery-restricted.</div>'}`);
+  document.getElementById('on').onclick=turnOn;
+}
+</script>
+</body>
+</html>
