@@ -18,15 +18,23 @@
   .card{background:var(--panel);border-radius:14px;padding:18px;margin:16px 0}
   ol{padding-left:22px;margin:8px 0} li{margin:6px 0}
   button{width:100%;border:0;border-radius:999px;background:var(--blue);color:#fff;font:600 18px system-ui;padding:14px;margin-top:12px}
-  button:disabled{opacity:.5}
+  button:disabled{opacity:.5} button.plain{background:#374151}
   .ok{color:var(--green);font-weight:700} .warn{color:var(--orange)}
   input{width:100%;padding:12px;border-radius:10px;border:1px solid #374151;background:#0b1220;color:var(--ink);font-size:17px}
+  /* Where things are at (owner, 2026-12-28) */
+  h2{font-size:21px;margin:6px 0 8px} .step{font-size:19px;font-weight:700;color:#fbbf24}
+  .st-printing .step,.st-starting .step{color:#60a5fa} .st-done .step{color:var(--green)}
+  .st-error .step,.st-stopped .step,.st-paused .step,.st-take_off .step{color:var(--orange)}
+  .next{margin-top:8px} .mins{margin-top:8px;font-weight:600}
+  .bar{height:10px;background:#374151;border-radius:6px;margin-top:12px;overflow:hidden} .bar i{display:block;height:100%;background:var(--blue)}
+  .upd{text-align:center;font-size:14px}
 </style>
 </head>
 <body>
-<h1>APS Alerts</h1>
-<div class="muted">Print alerts from your APS computer.</div>
+<h1>APS</h1>
+<div class="muted" id="sub">Where your print is at.</div>
 <div id="handy"></div>
+<div id="status"></div>
 <div id="view"></div>
 <script>
 // Link details come after '#', so they never leave this phone except to the APS computer itself.
@@ -65,6 +73,63 @@ async function turnOn(){
     document.getElementById('err').textContent=e.message||String(e);}
 }
 
+// ---- Where things are at (owner, 2026-12-28): the first screen. ----
+// The status card (same as phone_alerts.STATUS_JS on the APS computer).
+function apsEsc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function apsStatus(st,live){
+  if(!st)return '<div class="card muted">Nothing printing yet. When APS sends a print, where it\'s at shows here.</div>';
+  const t=new Date((st.u||0)*1000),hm=t.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  const day=t.toDateString()===new Date().toDateString()?'':' '+t.toLocaleDateString([],{month:'short',day:'numeric'});
+  const on=st.a||st.k==='done'||st.k==='stopped'||st.k==='waiting';
+  let h='<div class="card st-'+apsEsc(st.k)+'"><div class="muted">'+apsEsc(st.p)+(st.j?' · '+apsEsc(st.j):'')+'</div>';
+  if(on){
+    h+='<h2>'+apsEsc(st.h||st.j)+'</h2><div class="step">'+apsEsc(st.s)+'</div>';
+    if(st.x)h+='<div class="next"><span class="muted">Next:</span> '+apsEsc(st.x)+'</div>';
+    if(st.m)h+='<div class="mins">'+apsEsc(st.m)+'</div>';
+    if(st.pc!=null&&st.a)h+='<div class="bar"><i style="width:'+Math.max(0,Math.min(100,+st.pc||0))+'%"></i></div>';
+  }else h+='<h2>Nothing printing right now</h2><div class="muted">Last print: '+apsEsc(st.j)+'</div>';
+  return h+'</div><div class="muted upd">'+(live?'Live · ':'')+'Last updated '+hm+day+'</div>';
+}
+const statusBox=document.getElementById('status');
+let pushed=null,liveTimer=null;
+// Every alert carries the latest status; the service worker keeps the newest one (sw.js).
+async function lastPushed(){
+  try{const r=await (await caches.open('aps')).match('aps-status.json');return r?await r.json():null;}catch(e){return null;}
+}
+async function myEndpoint(){
+  try{const reg=await navigator.serviceWorker.getRegistration();const s=reg&&await reg.pushManager.getSubscription();
+      return s?s.endpoint:null;}catch(e){return null;}
+}
+// At home: ask the APS computer directly. It only answers a linked phone (this phone's own push address proves it).
+async function askComputer(host,e){
+  const opts=()=>({method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({e}),cache:'no-store',
+                   signal:AbortSignal.timeout?AbortSignal.timeout(5000):undefined});
+  let r;   // Chrome asks before a web page reaches the home network; other browsers ignore targetAddressSpace
+  try{r=await fetch(host+'/status.json',Object.assign(opts(),{targetAddressSpace:'local'}));}
+  catch(x){r=await fetch(host+'/status.json',opts());}
+  const d=await r.json();if(!d.ok)throw new Error(d.error||'Not linked');return d.st;
+}
+function hosts(){return [...new Set([pushed&&pushed.w,link&&link.h].filter(h=>h&&/^http:\/\/[0-9.a-z-]+:478[2-3][0-9]$/i.test(h)))];}
+let isLive=false;
+async function refreshStatus(){
+  pushed=await lastPushed()||pushed;
+  const e=await myEndpoint();
+  // First the status from the latest alert (works anywhere), unless the computer is already answering live.
+  if(!isLive){
+    let html=apsStatus(pushed,false);
+    const h=hosts()[0];   // this browser may not reach the home network from here: the computer's own page can
+    if(e&&h)html+='<a href="'+apsEsc(h+'/status#'+encodeURIComponent(e))+'"><button class="plain">Live view (same Wi-Fi as the computer)</button></a>';
+    statusBox.innerHTML=html;
+  }
+  for(const h of e?hosts():[]){
+    try{const st=await askComputer(h,e);statusBox.innerHTML=apsStatus(st,true);isLive=true;
+        if(!liveTimer)liveTimer=setInterval(refreshStatus,10000);return;}catch(x){}
+  }
+  if(isLive){isLive=false;refreshStatus();}   // was live, not any more (left home): back to the alert's status
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',m=>{if(m.data&&m.data.st){pushed=m.data.st;refreshStatus();}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshStatus();});
+
 // A camera alert (owner, 2026-12-28): the printer's camera is in Bambu Handy. The App Store page has an Open button;
 // Bambu publishes no link straight to the camera, so APS does not rely on one.
 if(new URLSearchParams(location.hash.slice(1)).get('handy')){
@@ -73,25 +138,32 @@ if(new URLSearchParams(location.hash.slice(1)).get('handy')){
     <p class="muted">Open Bambu Handy and tap your printer to see its camera.</p>
     <a href="${store}"><button>Open Bambu Handy</button></a></div>`;
 }
-if(!link){
-  show(`<div class="card">On your APS computer, open <b>Setup → Phone alerts → Link a phone</b>, then scan the code with this phone's camera.</div>`);
-}else if(ios&&!homeScreen){
-  show(`<div class="card"><b>First, add APS to your Home Screen</b><ol>
-    <li>Tap the <b>Share</b> button (square with an arrow).</li>
-    <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
-    <li>Open <b>APS</b> from your Home Screen.</li></ol>
-    <div class="muted">iPhones only send alerts to apps on the Home Screen.</div></div>`);
-}else if(!('serviceWorker' in navigator)||!('PushManager' in window)){
-  show(`<div class="card warn">This browser can't receive alerts. On iPhone use Safari (iOS 16.4 or newer); on Android use Chrome.</div>`);
-}else{
-  show(`<div class="card"><b>Turn on alerts</b>
-    <p class="muted">Your phone must be on the same Wi-Fi as the APS computer for this one step.</p>
-    <label class="muted" for="name">Name this phone</label>
-    <input id="name" value="${ios?'iPhone':'Phone'}" maxlength="40">
-    <button id="on">Turn on alerts</button><p id="err" class="warn"></p></div>
-    ${ios?'':'<div class="card muted">Android: alerts come even when this tab is closed, as long as Chrome is allowed to send notifications and is not battery-restricted.</div>'}`);
-  document.getElementById('on').onclick=turnOn;
+async function setup(){
+  const on=await myEndpoint();
+  if(on||(!link&&await lastPushed()))refreshStatus();   // linked: where things are at comes first
+  if(!link){
+    show(`<div class="card">On your APS computer, open <b>Setup → Phone alerts → Link a phone</b>, then scan the code with this phone's camera.</div>`);
+  }else if(ios&&!homeScreen){
+    show(`<div class="card"><b>First, add APS to your Home Screen</b><ol>
+      <li>Tap the <b>Share</b> button (square with an arrow).</li>
+      <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+      <li>Open <b>APS</b> from your Home Screen.</li></ol>
+      <div class="muted">iPhones only send alerts to apps on the Home Screen.</div></div>`);
+  }else if(!('serviceWorker' in navigator)||!('PushManager' in window)){
+    show(`<div class="card warn">This browser can't receive alerts. On iPhone use Safari (iOS 16.4 or newer); on Android use Chrome.</div>`);
+  }else if(on){
+    show(`<div class="muted" style="text-align:center;margin-top:18px">Alerts are on for this phone.</div>`);
+  }else{
+    show(`<div class="card"><b>Turn on alerts</b>
+      <p class="muted">Your phone must be on the same Wi-Fi as the APS computer for this one step.</p>
+      <label class="muted" for="name">Name this phone</label>
+      <input id="name" value="${ios?'iPhone':'Phone'}" maxlength="40">
+      <button id="on">Turn on alerts</button><p id="err" class="warn"></p></div>
+      ${ios?'':'<div class="card muted">Android: alerts come even when this tab is closed, as long as Chrome is allowed to send notifications and is not battery-restricted.</div>'}`);
+    document.getElementById('on').onclick=turnOn;
+  }
 }
+setup();
 </script>
 </body>
 </html>

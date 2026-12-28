@@ -1,11 +1,15 @@
 // APS Alerts service worker: shows each alert APS sends (end-to-end encrypted by APS; the browser decrypts it).
+// Each alert also carries where the print is at (st); the newest is kept for the app's first screen (owner, 2026-12-28).
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }
-  event.waitUntil(self.registration.showNotification(data.title || 'APS', {
+  const keep = data.st ? caches.open('aps').then(c => c.put('aps-status.json', new Response(JSON.stringify(data.st))))
+    .then(() => self.clients.matchAll({ type: 'window' })).then(list => list.forEach(c => c.postMessage({ st: data.st })))
+    .catch(() => {}) : Promise.resolve();
+  event.waitUntil(Promise.all([keep, self.registration.showNotification(data.title || 'APS', {
     body: data.body || '', tag: data.tag || 'aps', icon: 'icon-192.png', badge: 'icon-192.png', renotify: true,
     data: { url: data.url || '', handy: !!data.handy }, requireInteraction: !!data.url,
-  }));
+  })]));
 });
 
 self.addEventListener('notificationclick', event => {
