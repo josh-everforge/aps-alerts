@@ -20,15 +20,12 @@
   button{width:100%;border:0;border-radius:999px;background:var(--blue);color:#fff;font:600 18px system-ui;padding:14px;margin-top:12px}
   button:disabled{opacity:.5}
   .ok{color:var(--green);font-weight:700} .warn{color:var(--orange)}
-  img.pic{width:100%;border-radius:10px;margin-top:8px;display:block}
-  .when{font-size:14px}
   input{width:100%;padding:12px;border-radius:10px;border:1px solid #374151;background:#0b1220;color:var(--ink);font-size:17px}
 </style>
 </head>
 <body>
 <h1>APS Alerts</h1>
 <div class="muted">Print alerts from your APS computer.</div>
-<div id="pics"></div>
 <div id="view"></div>
 <script>
 // Link details come after '#', so they never leave this phone except to the APS computer itself.
@@ -66,34 +63,6 @@ async function turnOn(){
   }catch(e){button.disabled=false;button.textContent='Turn on alerts';
     document.getElementById('err').textContent=e.message||String(e);}
 }
-
-// Camera pictures that came inside alerts (owner, 2026-12-28): kept on this phone only, shown at home or away.
-async function pictures(){
-  if(!('caches' in window))return;
-  const cache=await caches.open('aps-pictures');
-  const ids=(await cache.keys()).map(r=>r.url.match(/pic\/([^/]+)\/info$/)).filter(Boolean).map(m=>m[1]);
-  const items=[];
-  for(const id of ids){
-    const info=await (await cache.match(`pic/${id}/info`)).json();
-    const parts=await Promise.all(Array.from({length:info.of},(_,n)=>cache.match(`pic/${id}/${n}`)));
-    const whole=parts.every(Boolean)?(await Promise.all(parts.map(r=>r.text()))).join(''):'';
-    items.push({id,info,whole});
-  }
-  items.sort((a,b)=>b.info.at-a.info.at);
-  const want=new URLSearchParams(location.hash.slice(1)).get('pic');
-  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const card=(it,open)=>`<div class="card"><b>${esc(it.info.title)}</b><div class="muted when">${new Date(it.info.at).toLocaleString()}</div>`+
-    (open?`<p>${esc(it.info.body)}</p>`:'')+
-    (it.whole?`<img class="pic" alt="Camera picture" src="data:image/jpeg;base64,${it.whole.replace(/[^A-Za-z0-9+/=]/g,'')}">`
-             :'<p class="warn">The rest of this picture has not arrived yet. Open this again in a moment.</p>')+'</div>';
-  const first=items.find(it=>it.id===want);
-  const rest=items.filter(it=>it!==first).slice(0,5);
-  document.getElementById('pics').innerHTML=(first?card(first,true):'')+
-    (rest.length?'<div class="muted" style="margin-top:18px">Recent pictures</div>'+rest.map(it=>card(it,false)).join(''):'');
-}
-pictures();
-window.addEventListener('hashchange',pictures);
-if(link&&'serviceWorker' in navigator)navigator.serviceWorker.getRegistration().then(r=>r&&r.update()).catch(()=>{});
 
 if(!link){
   show(`<div class="card">On your APS computer, open <b>Setup → Phone alerts → Link a phone</b>, then scan the code with this phone's camera.</div>`);
