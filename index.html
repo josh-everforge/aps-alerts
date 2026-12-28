@@ -26,6 +26,7 @@
 <body>
 <h1>APS Alerts</h1>
 <div class="muted">Print alerts from your APS computer.</div>
+<div id="handy"></div>
 <div id="view"></div>
 <script>
 // Link details come after '#', so they never leave this phone except to the APS computer itself.
@@ -64,6 +65,14 @@ async function turnOn(){
     document.getElementById('err').textContent=e.message||String(e);}
 }
 
+// A camera alert (owner, 2026-12-28): the printer's camera is in Bambu Handy. The App Store page has an Open button;
+// Bambu publishes no link straight to the camera, so APS does not rely on one.
+if(new URLSearchParams(location.hash.slice(1)).get('handy')){
+  const store=/Android/.test(navigator.userAgent)?'https://play.google.com/store/search?q=Bambu%20Handy&c=apps':'https://apps.apple.com/app/id1625671285';
+  document.getElementById('handy').innerHTML=`<div class="card"><b>See the printer's camera</b>
+    <p class="muted">Open Bambu Handy and tap your printer to see its camera.</p>
+    <a href="${store}"><button>Open Bambu Handy</button></a></div>`;
+}
 if(!link){
   show(`<div class="card">On your APS computer, open <b>Setup → Phone alerts → Link a phone</b>, then scan the code with this phone's camera.</div>`);
 }else if(ios&&!homeScreen){
