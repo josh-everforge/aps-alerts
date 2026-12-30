@@ -116,10 +116,8 @@ async function refreshStatus(){
   const e=await myEndpoint();
   // First the status from the latest alert (works anywhere), unless the computer is already answering live.
   if(!isLive){
-    let html=apsStatus(pushed,false);
-    const h=hosts()[0];   // this browser may not reach the home network from here: the computer's own page can
-    if(e&&h)html+='<a href="'+apsEsc(h+'/status#'+encodeURIComponent(e))+'"><button class="plain">Live view (same Wi-Fi as the computer)</button></a>';
-    statusBox.innerHTML=html;
+    // No "Live view" button (owner, 2026-12-29): it only showed when the computer could not be reached, so it never helped.
+    statusBox.innerHTML=apsStatus(pushed,false);
   }
   for(const h of e?hosts():[]){
     try{const st=await askComputer(h,e);statusBox.innerHTML=apsStatus(st,true);isLive=true;
